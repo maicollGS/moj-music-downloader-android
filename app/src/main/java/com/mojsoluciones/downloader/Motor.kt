@@ -108,7 +108,7 @@ object Motor {
 
     private fun refrescarVersion() {
         val v = runCatching { YoutubeDL.versionName(app) }.getOrNull()
-        _estadoMotor.value = "Motor listo · yt-dlp ${v ?: "incluido"}"
+        _estadoMotor.value = "Motor listo · yt-dlp ${v?.removePrefix("yt-dlp")?.trim() ?: "incluido"}"
     }
 
     suspend fun actualizarMotor(silencioso: Boolean = false): String = withContext(Dispatchers.IO) {
@@ -215,8 +215,10 @@ object Motor {
         if (esPlaylist) destino = File(destino, nombreSeguro(info.optString("title", "Playlist")))
         destino.mkdirs()
         val sufijo = if (video) "%(height& - {}p|)s" else ""
-        val plantilla = if (esPlaylist) "%(playlist_index)02d - %(title)s$sufijo.%(ext)s" else "%(title)s$sufijo.%(ext)s"
-        val temp = File(app.cacheDir, "tmp/$id").apply { mkdirs() }
+        // Android limita cada nombre a 255 bytes; Facebook/Instagram usan la descripción completa como título
+        val tituloCorto = "%(title).120B"
+        val plantilla = if (esPlaylist) "%(playlist_index)02d - $tituloCorto$sufijo.%(ext)s" else "$tituloCorto$sufijo.%(ext)s"
+        val temp = File(app.cacheDir, "t/${id.take(8)}").apply { mkdirs() }
         val lista = File(app.cacheDir, "lista-$id.txt").apply { delete() }
 
         val req = YoutubeDLRequest(objetivo)
@@ -226,6 +228,7 @@ object Motor {
             .addOption("--newline")
             .addOption("--progress")
             .addOption("--windows-filenames")
+            .addOption("--trim-filenames", 200)
             .addOption("--no-mtime")
             .addOption("--retries", 5)
             .addOption("--fragment-retries", 5)
@@ -420,8 +423,11 @@ object Motor {
         return JSONObject(linea)
     }
 
-    private fun nombreSeguro(s: String): String =
-        s.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim().trimEnd('.').take(100).ifEmpty { "Playlist" }
+    private fun nombreSeguro(s: String): String {
+        var limpio = s.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim()
+        while (limpio.toByteArray(Charsets.UTF_8).size > 120) limpio = limpio.dropLast(1)
+        return limpio.trim().trimEnd('.').ifEmpty { "Playlist" }
+    }
 
     fun formatoTiempo(seg: Long): String {
         val h = seg / 3600
